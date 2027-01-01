@@ -63,6 +63,7 @@ await build({
   bundle: true,
   packages: 'external',
   keepNames: true,
+  minifyIdentifiers: true,
   minifyWhitespace: true,
   plugins: [{
     name: 'blood',

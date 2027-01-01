@@ -1,27 +1,73 @@
 namespace markup
 
+// The high bit of each 16-bit lane is set if that lane is nonzero.
+// Masking before addition prevents carries between lanes.
+@inline(always)
+priv fn nonzero(x: u64) -> u64 {
+    let mask = 0x7fff7fff7fff7fffu64
+    ((x & mask) + mask) | x
+}
+
 // JavaScript strings are sequences of UTF-16 code units. Passing UTF-8 would
 // silently replace lone surrogates. Text and attribute escaping differ.
 @export("escape_text")
 pub fn escape_text(input: [u8], mut output: [u8]) -> u32 {
     if input.len() % 2 != 0 || input.len() > output.len() / 6 { return 0 }
     let pos: u64 = 0
-    for i in 0..(input.len() / 2) {
-        let c = std.bytes.load_u16_le(input, i * 2)
-        let entity = match c {
-            38 => "&amp;",
-            60 => "&lt;",
-            62 => "&gt;",
-            160 => "&nbsp;",
-            _ => {
-                std.bytes.store_u16_le_slice(mut output, pos, c)
-                pos += 2
-                continue
+    let at = 0u64
+    while at < input.len() {
+        if at + 8 <= input.len() {
+            let word = std.bytes.load_u64_le(input, at)
+            let amp = nonzero(word ^ 0x0026002600260026)
+            let nbsp = nonzero(word ^ 0x00a000a000a000a0)
+            // '<' and '>' differ only in bit 1.
+            let angle = nonzero((word & 0xfffdfffdfffdfffd) ^ 0x003c003c003c003c)
+            let high = 0x8000800080008000u64
+            let hits = (amp & nbsp & angle & high) ^ high
+            if (hits & 0x8000) == 0 {
+                // Commit only the unchanged prefix. An entity occupies at
+                // least eight bytes and overwrites the speculative suffix.
+                std.bytes.store_u64_le_slice(mut output, pos, word)
+                if hits == 0 {
+                    pos += 8
+                    at += 8
+                    continue
+                }
+                let bytes = (hits.trailing_zeros() >> 4) * 2
+                pos += bytes
+                at += bytes
             }
         }
-        for j in 0..entity.len() {
-            std.bytes.store_u16_le_slice(mut output, pos, entity.byte(j).to_u16())
-            pos += 2
+        // Emit adjacent entities without rescanning overlapping words.
+        // This loop also handles the final one to three code units.
+        while at < input.len() {
+            let c = std.bytes.load_u16_le(input, at)
+            at += 2
+            match c {
+                38 => { // &amp;
+                    std.bytes.store_u64_le_slice(mut output, pos, 0x0070006d00610026)
+                    std.bytes.store_u16_le_slice(mut output, pos + 8, 0x003b)
+                    pos += 10
+                },
+                60 => { // &lt;
+                    std.bytes.store_u64_le_slice(mut output, pos, 0x003b0074006c0026)
+                    pos += 8
+                },
+                62 => { // &gt;
+                    std.bytes.store_u64_le_slice(mut output, pos, 0x003b007400670026)
+                    pos += 8
+                },
+                160 => { // &nbsp;
+                    std.bytes.store_u64_le_slice(mut output, pos, 0x00730062006e0026)
+                    std.bytes.store_u32_le_slice(mut output, pos + 8, 0x003b0070)
+                    pos += 12
+                },
+                _ => {
+                    std.bytes.store_u16_le_slice(mut output, pos, c)
+                    pos += 2
+                    break
+                },
+            }
         }
     }
     pos.to_u32()
