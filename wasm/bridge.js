@@ -15,12 +15,14 @@ function createEncoder() {
     if (!start) return null
     const data = Buffer.from(api.memory.buffer)
     const output = start + chunk * 2
-    const encode = (input, n) => {
-      const size = api.escape_text(input, n, output, 6 * n)
-      return data.toString('utf16le', output, output + size)
+    const encode = (input, n, offset = 0) => {
+      const size = api.escape_text(input, n, output + offset, 6 * n)
+      return data.toString('utf16le', output, output + offset + size)
     }
     let previous = start
     let previousSize = 0
+    let prefix = 0
+    let prefixOutput = 0
     let escaped
     return text => {
       // Two short inputs fit in the existing input region. Compare all
@@ -29,10 +31,18 @@ function createEncoder() {
         const input = previous === start ? start + chunk : start
         const n = data.write(text, input, chunk, 'utf16le')
         if (n !== text.length * 2) return escapeText(text)
-        if (n === previousSize && data.compare(data, previous, previous + n, input, input + n) === 0) {
-          return escaped
+        if (previousSize && n >= prefix && data.compare(data, previous, previous + prefix, input, input + prefix) === 0) {
+          if (n === previousSize && data.compare(data, previous + prefix, previous + n, input + prefix, input + n) === 0) {
+            return escaped
+          }
+        } else {
+          // Keep the output offset for one verified prefix. Leave up to
+          // 256 code units for edits, always splitting on a two-byte lane.
+          prefix = (n - Math.min(512, n >> 2)) & ~1
+          prefixOutput = api.escape_text(input, prefix, output, 6 * prefix)
         }
-        escaped = encode(input, n)
+        // Decode both ranges together, including pairs across the split.
+        escaped = encode(input + prefix, n - prefix, prefixOutput)
         previous = input
         previousSize = n
         return escaped
