@@ -2,4 +2,4 @@
 "blood-dom": patch
 ---
 
-Shorten internal JavaScript identifiers while preserving constructor and function names. Speed up HTML text escaping by scanning four UTF-16 code units at a time in Blood WebAssembly.
+Shorten internal JavaScript identifiers while preserving constructor and function names. Scan four UTF-16 code units at a time in Blood WebAssembly, reuse the last escaped result for byte-identical inputs that fit in half the buffer, and preserve surrogate pairs at chunk boundaries.

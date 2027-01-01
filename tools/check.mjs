@@ -32,8 +32,8 @@ before.close()
 after.close()
 console.log(`Matched ${Object.keys(dom).length} exports, Window constructors, user agent, CSS and public suffix tables`)
 // Include both sides of the Wasm threshold and a surrogate pair split across chunks.
-const input = 'a'.repeat(65535) + '😃\ud800<\u00a0&>'.repeat(20000)
-for (const length of [511, 512, 513, 65535, 65536, 65537, input.length]) {
+const input = 'a'.repeat(65534) + '😃\ud800<\u00a0&>'.repeat(20000)
+for (const length of [511, 512, 513, 32767, 32768, 32769, 65534, 65535, 65536, 65537, input.length]) {
   const text = '<' + input.slice(1, length)
   assert.equal(encoder.encodeTextContent(text), originalEncoder.encodeTextContent(text))
 }

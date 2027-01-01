@@ -33,7 +33,7 @@ As with Happy DOM, run trusted inputs only. A window is not a security sandbox.
 
 The Blood compiler pass generates per-node query caches that allocate each map on first use. It packs the CSS property and public suffix tables for deferred initialization and binds window methods without copying descriptors twice. esbuild combines the implementation into one module while preserving constructor names. The original deep imports share the same classes and symbols.
 
-Long HTML text containing special characters goes through a Blood WebAssembly encoder. It scans four UTF-16 code units per 64-bit word, preserves unpaired surrogates and reuses bounded scratch memory. Short text uses the original encoder. The Wasm module is embedded and loads on demand. The original encoder also handles environments that disable WebAssembly.
+Long HTML text containing special characters goes through a Blood WebAssembly encoder. It scans four UTF-16 code units per 64-bit word and keeps surrogate pairs together at chunk boundaries. For inputs of 512 to 32,767 code units, the encoder can reuse one escaped string after comparing every input byte in its scratch buffer. It retains no DOM nodes. The original encoder handles short text, runtimes that expand isolated surrogates and environments that disable WebAssembly. The Wasm module is embedded and loads on demand.
 
 ## Development
 
