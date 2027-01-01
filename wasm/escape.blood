@@ -1,0 +1,28 @@
+namespace markup
+
+// JavaScript strings are sequences of UTF-16 code units. Passing UTF-8 would
+// silently replace lone surrogates. Text and attribute escaping differ.
+@export("escape_text")
+pub fn escape_text(input: [u8], mut output: [u8]) -> u32 {
+    if input.len() % 2 != 0 || input.len() > output.len() / 6 { return 0 }
+    let pos: u64 = 0
+    for i in 0..(input.len() / 2) {
+        let c = std.bytes.load_u16_le(input, i * 2)
+        let entity = match c {
+            38 => "&amp;",
+            60 => "&lt;",
+            62 => "&gt;",
+            160 => "&nbsp;",
+            _ => {
+                std.bytes.store_u16_le_slice(mut output, pos, c)
+                pos += 2
+                continue
+            }
+        }
+        for j in 0..entity.len() {
+            std.bytes.store_u16_le_slice(mut output, pos, entity.byte(j).to_u16())
+            pos += 2
+        }
+    }
+    pos.to_u32()
+}

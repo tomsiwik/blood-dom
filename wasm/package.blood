@@ -1,0 +1,4 @@
+Package {
+    name: "markup"
+    ffi: Ffi { symbols: ["escape_text"] }
+}

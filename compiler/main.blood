@@ -1,0 +1,100 @@
+namespace dom
+
+// Only rewrite known shapes from the locked release. Stop on upstream drift.
+priv fn rewrite(source: str, before: str, after: str) -> str {
+    assert source.split(before).len() == 2
+    source.replace(before, after)
+}
+
+// Keep the cache on each node, including frozen ones. Generate one lazy
+// slot per query family and invalidate only the maps that were actually used.
+// Ancestors' invalidation lists and computed style stay in the original code.
+priv fn node(source: str) -> str fails { NotFound } {
+    let start = source.find("this[PropertySymbol.cache] = {")?
+    let end = source.find_from("};", start)? + 2
+    let init = source[start..end].clone()
+    let clear_start = source.find("if (cache.querySelector.size)")?
+    let clear_end = source.find_from("if (cache.computedStyle?.result)", clear_start)?
+    let reset = source[clear_start..clear_end].clone()
+    let slots = "class NodeCache { computedStyle = null;"
+    let clear = "clear() {"
+    let count = 0u64
+    for line in init.lines() {
+        let pair = line.trim().split(": new Map(),")
+        if pair.len() != 2 { continue }
+        let key = pair[0]
+        assert reset.contains("if (cache.$key.size)")
+        slots.push("#$key; get $key() {return this.#$key ??= new Map()} set $key(v) {this.#$key = v}")
+        clear.push("if(this.#$key?.size){for(const item of this.#$key.values()){if(item.result) item.result=null} this.#$key=undefined;}")
+        count += 1
+    }
+    assert count == 7
+    let out = rewrite(source, init, "this[PropertySymbol.cache] = new NodeCache();")
+    out = rewrite(out, reset, "cache.clear();")
+    "$slots $clear }}\n$out"
+}
+
+// getOwnPropertyDescriptors already returns fresh descriptors. Bind those in
+// place so each window sees prototype changes without a second object per key.
+priv fn window(source: str) -> str {
+    let out = rewrite(source, r#"Object.defineProperty(this, key, {
+                        ...descriptor,
+                        get: descriptor.get?.bind(this),
+                        set: descriptor.set?.bind(this)
+                    });"#, r#"descriptor.get = descriptor.get?.bind(this);
+                    descriptor.set = descriptor.set?.bind(this);
+                    Object.defineProperty(this, key, descriptor);"#)
+    rewrite(out, r#"Object.defineProperty(this, key, {
+                        ...descriptor,
+                        value: descriptor.value.bind(this)
+                    });"#, r#"descriptor.value = descriptor.value.bind(this);
+                    Object.defineProperty(this, key, descriptor);"#)
+}
+
+@derive(std.Json)
+priv struct Tables {
+    exact: Vec<str>,
+    wildcard: Vec<str>,
+    exception: Vec<str>,
+    kebabCase: Map<str, str>,
+    camelCase: Map<str, str>,
+}
+
+// A single string literal avoids thousands of parser nodes per realm.
+priv fn suffixes(rules: Vec<str>) -> str {
+    assert !rules.is_empty()
+    for rule in rules { assert !rule.contains(" ") && !rule.is_empty() }
+    let text = std.json.encode(std.text.join(rules, " "))
+    "new Set($text.split(' '))"
+}
+
+priv fn lazy(name: str, expr: str) -> str {
+    "get $name() { const value = $expr; Object.defineProperty(this, '$name', {value, writable:true, enumerable:true, configurable:true}); return value; }"
+}
+
+priv fn compile() needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, NotFound } {
+    let data = std.json.decode<Tables>(std.sys.Fs.read_text("../.build/tables.json")?)?
+    let rules: Vec<str> = [
+        lazy("exact", suffixes(data.exact)),
+        lazy("wildcard", suffixes(data.wildcard)),
+        lazy("exception", suffixes(data.exception))
+    ]
+    let styles: Vec<str> = [
+        lazy("kebabCase", "JSON.parse(${std.json.encode(std.json.encode(data.kebabCase))})"),
+        lazy("camelCase", "JSON.parse(${std.json.encode(std.json.encode(data.camelCase))})")
+    ]
+    std.sys.write_text("../.build/PublicSuffixList.js", "export default {${std.text.join(rules, ",")}}")?
+    std.sys.write_text("../.build/CSSPropertyList.js", "export default {${std.text.join(styles, ",")}}")?
+    let lib = "../node_modules/happy-dom/lib"
+    std.sys.write_text("../.build/Node.js", node(std.sys.Fs.read_text("$lib/nodes/node/Node.js")?)?)?
+    std.sys.write_text("../.build/BrowserWindow.js", window(std.sys.Fs.read_text("$lib/window/BrowserWindow.js")?))?
+    let bytes = std.enc.base64_str(std.sys.Fs.read("../.build/markup.wasm")?, .Standard)
+    let bridge = rewrite(std.sys.Fs.read_text("../wasm/bridge.js")?, "WASM_BYTES", bytes)
+    let encoder = std.sys.Fs.read_text("$lib/utilities/XMLEncodeUtility.js")?
+    let utility = rewrite(encoder, "return escapeText(text);", "return serializeText(text);")
+    std.sys.write_text("../.build/XMLEncodeUtility.js", "$bridge\n$utility")?
+}
+
+pub fn main() needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, NotFound } {
+    compile()?
+}
