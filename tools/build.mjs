@@ -72,7 +72,7 @@ await build({
       builder.onResolve({ filter: /^\.\.\/version\.js$/ }, () => ({
         path: './version.js', external: true
       }))
-      builder.onLoad({ filter: /\/(Node|BrowserWindow|PublicSuffixList|CSSPropertyList|XMLEncodeUtility)\.js$/ }, ({ path }) => ({
+      builder.onLoad({ filter: /\/(Node|QuerySelector|BrowserWindow|PublicSuffixList|CSSPropertyList|XMLEncodeUtility)\.js$/ }, ({ path }) => ({
         contents: readFileSync(resolve('.build', basename(path)), 'utf8'),
         resolveDir: dirname(path)
       }))

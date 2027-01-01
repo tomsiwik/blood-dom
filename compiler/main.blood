@@ -34,6 +34,42 @@ priv fn node(source: str) -> str fails { NotFound } {
     "$slots $clear }}\n$out"
 }
 
+// Append into one array per selector group. Concatenating on each recursive
+// return copies the entire prefix for every matching sibling subtree.
+priv fn selectors(source: str) -> str fails { NotFound } {
+    let out = rewrite(source, "static findAll(options, documentPosition) {",
+        "static findAll(options, documentPosition, matched = []) {")
+    out = rewrite(out, "        let matched = [];\n", "")
+    assert out.split("matched = matched.concat(this.findAll({").len() == 5
+    assert out.split("}, position));").len() == 5
+    out = out.replace("matched = matched.concat(this.findAll({", "this.findAll({")
+    out = out.replace("}, position));", "}, position, matched);")
+
+    // querySelector needs only the first minimum. Repeated positions
+    // cannot improve it, and one group needs no position strings at all.
+    out = rewrite(out, "let bestMatch = null;\n        const matchesMap = new Map();", "let bestMatch = null;")
+    out = rewrite(out, r#"if (match && !matchesMap.has(match.documentPosition)) {
+                matchesMap.set(match.documentPosition, true);
+                if (!bestMatch || match.documentPosition < bestMatch.documentPosition) {
+                    bestMatch = match;
+                }
+            }"#, r#"if (match && (!bestMatch || match.documentPosition < bestMatch.documentPosition)) {
+                bestMatch = match;
+            }"#)
+    out = rewrite(out, r#"for (const selectorItems of new SelectorParser({
+            window,
+            scope,
+            globalMatchFunction
+        }).getSelectorGroups(selector)) {"#, r#"const groups = new SelectorParser({ window, scope, globalMatchFunction }).getSelectorGroups(selector);
+        for (const selectorItems of groups) {"#)
+    out = rewrite(out, "this.findFirst({ scope, rootElement, children, selectorItems, cachedItem });",
+        "this.findFirst({ scope, rootElement, children, selectorItems, cachedItem }, groups.length === 1 ? null : undefined);")
+    let first = out.find("static findFirst(options, documentPosition)")?
+    let body = rewrite(out[first..out.len()].clone(), "const position = (documentPosition ?",
+        "const position = documentPosition === null ? null : (documentPosition ?")
+    "${out[0..first]}$body"
+}
+
 // getOwnPropertyDescriptors already returns fresh descriptors. Bind those in
 // place so each window sees prototype changes without a second object per key.
 priv fn window(source: str) -> str {
@@ -87,6 +123,7 @@ priv fn compile() needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, s
     std.sys.write_text("../.build/CSSPropertyList.js", "export default {${std.text.join(styles, ",")}}")?
     let lib = "../node_modules/happy-dom/lib"
     std.sys.write_text("../.build/Node.js", node(std.sys.Fs.read_text("$lib/nodes/node/Node.js")?)?)?
+    std.sys.write_text("../.build/QuerySelector.js", selectors(std.sys.Fs.read_text("$lib/query-selector/QuerySelector.js")?)?)?
     std.sys.write_text("../.build/BrowserWindow.js", window(std.sys.Fs.read_text("$lib/window/BrowserWindow.js")?))?
     let bytes = std.enc.base64_str(std.sys.Fs.read("../.build/markup.wasm")?, .Standard)
     let bridge = rewrite(std.sys.Fs.read_text("../wasm/bridge.js")?, "WASM_BYTES", bytes)
