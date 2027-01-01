@@ -1,6 +1,6 @@
 {
   "name": "blood-dom",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A Happy DOM variant optimized for isolated JavaScript test runners with Blood",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
